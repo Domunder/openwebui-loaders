@@ -1,5 +1,5 @@
 # ── Build stage ───────────────────────────────────────────────────────────────
-FROM python:3.11-slim AS builder
+FROM python:3.13-slim AS builder
 
 WORKDIR /build
 RUN pip install --upgrade pip
@@ -8,7 +8,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="openwebui-loaders" \
     org.opencontainers.image.description="OpenWebUI external document loaders" \
@@ -20,9 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libmagic1 \
     libreoffice \
     wget \
-    && wget https://github.com/jgm/pandoc/releases/download/3.6.4/pandoc-3.6.4-1-amd64.deb \
-    && dpkg -i pandoc-3.6.4-1-amd64.deb \
-    && rm pandoc-3.6.4-1-amd64.deb \
+    && wget https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-1-amd64.deb \
+    && dpkg -i pandoc-3.14-1-amd64.deb \
+    && rm pandoc-3.14-1-amd64.deb \
     && rm -rf /var/lib/apt/lists/*
 
 ENV HOME=/tmp \
@@ -44,7 +44,7 @@ WORKDIR ${APP_HOME}
 COPY --from=builder /install /usr/local
 
 # Copy application source
-COPY app.py .
+COPY app.py loaders.py ./
 
 # Writable temp dir — root-group accessible for OpenShift arbitrary UIDs
 RUN mkdir -p /tmp/doc-work && \

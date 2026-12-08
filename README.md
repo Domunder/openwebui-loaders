@@ -3,13 +3,13 @@
 An OpenWebUI-compatible **External Content Extraction Engine** that runs all of
 LangChain's document loaders as a standalone microservice.
 
-Supported formats: PDF, DOCX, XLSX, XLS, PPTX, PPT, CSV, XML, HTML, Markdown, EPUB, ODT, RST, MSG, EML, and plain-text / source-code files.
+Supported formats: PDF, DOCX, XLSX, XLS, PPTX, PPT, CSV, XML, HTML, Markdown, EPUB, ODT, RST, MSG, EML, MindManager (MMAP, MMAT, XMMAP — MindManager 6 through 26), and plain-text / source-code files.
 
 ---
 
 ## Build & push
 ```bash
-docker buildx build --platform linux/amd64 -t hatchet8513/openwebui-loaders:1.0.0 --push .
+docker buildx build --platform linux/amd64 -t hatchet8513/openwebui-loaders:2.0.0 --push .
 ```
 
 ---
@@ -45,6 +45,7 @@ oc rollout status deployment/openwebui-loaders
 | `PDF_EXTRACT_IMAGES` | `false` | Enable image OCR (requires `rapidocr-onnxruntime`) |
 | `PORT` | `5001` | Listening port |
 | `WORKERS` | `4` | Uvicorn worker count |
+| `EXTRACT_TIMEOUT` | `300` | Seconds one extraction may take before the request fails with 504 |
 
 ---
 
@@ -62,6 +63,16 @@ Returns a JSON array:
   { "page_content": "...", "metadata": { "source": "file.pdf" } }
 ]
 ```
+
+Errors return `{"detail": "..."}`, which OpenWebUI shows to the user:
+
+| Status | Meaning |
+|---|---|
+| `401` | Wrong or missing API key |
+| `415` | Unsupported file type (binary file that is not a known document format) |
+| `422` | File is password-protected (PDF, Office, OpenDocument) |
+| `500` | Extraction failed (corrupt file or converter error) |
+| `504` | Extraction exceeded `EXTRACT_TIMEOUT` |
 
 ---
 

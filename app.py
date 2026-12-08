@@ -3,6 +3,7 @@ import ctypes
 import gc
 import logging
 import os
+import re
 import time
 import olefile
 from datetime import datetime
@@ -24,20 +25,19 @@ os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
 import ftfy
 from fastapi import FastAPI, File, Header, HTTPException, UploadFile, Request
 from fastapi.responses import JSONResponse
-from langchain_community.document_loaders import (
-    BSHTMLLoader,
+from loaders import (
     CSVLoader,
-    Docx2txtLoader,
+    DocxLoader,
+    HTMLLoader,
+    MindManagerLoader,
     OutlookMessageLoader,
-    PyPDFLoader,
+    PDFLoader,
+    EncryptedFileError,
     TextLoader,
-    UnstructuredEPubLoader,
-    UnstructuredExcelLoader,
-    UnstructuredODTLoader,
-    UnstructuredPowerPointLoader,
-    UnstructuredRSTLoader,
-    UnstructuredXMLLoader,
-    UnstructuredEmailLoader,
+    UnsupportedFileError,
+    check_not_encrypted,
+    looks_like_text,
+    unstructured_loader,
 )
 from langchain_core.documents import Document
 
@@ -48,6 +48,8 @@ API_KEY = os.getenv("API_KEY", "secret")
 PDF_EXTRACT_IMAGES = os.getenv("PDF_EXTRACT_IMAGES", "false").lower() == "true"
 PDF_LOADER_MODE = os.getenv("PDF_LOADER_MODE", "single")
 THREAD_WORKERS = int(os.getenv("THREAD_WORKERS", "4"))
+# Max seconds one extraction may take before the request fails with 504
+EXTRACT_TIMEOUT = float(os.getenv("EXTRACT_TIMEOUT", "300"))
 
 # executor will be initialized at startup
 _executor: ThreadPoolExecutor | None = None
@@ -81,6 +83,15 @@ def startup_executor():
     global _executor
     _executor = ThreadPoolExecutor(max_workers=THREAD_WORKERS)
     log.info(f"{datetime.now()} ThreadPoolExecutor started with {THREAD_WORKERS} workers")
+
+
+def _replace_executor():
+    """Retire the current pool (without waiting for hung threads) and start a new one."""
+    global _executor
+    old = _executor
+    _executor = ThreadPoolExecutor(max_workers=THREAD_WORKERS)
+    if old:
+        old.shutdown(wait=False)
 
 
 @app.on_event("shutdown")
@@ -125,73 +136,96 @@ def _get_loader(filename: str, file_content_type: str, file_path: str):
     file_ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
 
     if file_ext == "pdf":
-        return PyPDFLoader(
+        return PDFLoader(
             file_path,
             extract_images=PDF_EXTRACT_IMAGES,
             mode=PDF_LOADER_MODE,
         )
 
     if file_ext == "csv":
-        return CSVLoader(file_path, autodetect_encoding=True)
+        return CSVLoader(file_path)
 
     if file_ext == "rst":
-        return UnstructuredRSTLoader(file_path, mode="elements")
+        return unstructured_loader(file_path, "rst")
 
     if file_ext == "xml":
-        return UnstructuredXMLLoader(file_path)
+        return unstructured_loader(file_path, "xml")
 
     if file_ext in ("htm", "html"):
-        return BSHTMLLoader(file_path, open_encoding="unicode_escape")
+        return HTMLLoader(file_path)
 
     if file_ext == "md":
-        return TextLoader(file_path, autodetect_encoding=True)
+        return TextLoader(file_path)
 
     if file_content_type == "application/epub+zip":
-        return UnstructuredEPubLoader(file_path)
+        return unstructured_loader(file_path, "epub")
 
     if (
         file_content_type
         == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         or file_ext == "docx"
     ):
-        return Docx2txtLoader(file_path)
+        return DocxLoader(file_path)
 
     if file_content_type in (
         "application/vnd.ms-excel",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ) or file_ext in ("xls", "xlsx"):
-        return UnstructuredExcelLoader(file_path)
+        return unstructured_loader(file_path, "xlsx")
 
     if file_content_type in (
         "application/vnd.ms-powerpoint",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ) or file_ext in ("ppt", "pptx"):
-        return UnstructuredPowerPointLoader(file_path)
+        return unstructured_loader(file_path, "ppt" if file_ext == "ppt" else "pptx")
 
     if file_ext == "msg":
         if olefile.isOleFile(file_path):
             return OutlookMessageLoader(file_path)
         else:
             # Fallback: treat as plain RFC822/MIME email
-            from langchain_community.document_loaders import UnstructuredEmailLoader
-            return UnstructuredEmailLoader(file_path)
+            return unstructured_loader(file_path, "email")
+
+    if file_ext in ("mmap", "mmat", "xmmap"):
+        return MindManagerLoader(file_path)
+
+    if file_ext == "eml" or file_content_type == "message/rfc822":
+        return unstructured_loader(file_path, "email")
 
     if file_ext == "odt":
-        return UnstructuredODTLoader(file_path)
+        return unstructured_loader(file_path, "odt")
 
-    return TextLoader(file_path, autodetect_encoding=True)
+    # Fallback: plain text / source code. Refuse binary files instead of
+    # returning garbage that would end up in the knowledge base.
+    if not looks_like_text(file_path):
+        raise UnsupportedFileError(
+            f"Unsupported file type '.{file_ext}'" if file_ext else "Unsupported binary file"
+        )
+    return TextLoader(file_path)
 
 
 # ---------------------------------------------------------------------------
 # Sync extraction (runs in executor)
 # ---------------------------------------------------------------------------
+def _display_name(filename: str) -> str:
+    """OpenWebUI stores uploads as '<uuid>_<original name>'; return the original name."""
+    return _UPLOAD_PREFIX.sub("", filename, count=1) or filename
+
+
+_UPLOAD_PREFIX = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_")
+
+
 def _extract(file_path: str, filename: str, file_content_type: str) -> list[Document]:
+    file_ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    check_not_encrypted(file_path, file_ext)
+
     loader = _get_loader(filename, file_content_type, file_path)
     docs = loader.load()
 
+    source = _display_name(filename)
     fixed = []
     for doc in docs:
-        doc.metadata.setdefault("source", filename)
+        doc.metadata["source"] = source  # loaders set the temp path; report the real name
         fixed.append(
             Document(
                 page_content=ftfy.fix_text(doc.page_content),
@@ -252,21 +286,44 @@ async def process(
 
         log.info(f"{datetime.now()} Processing '%s' (%s, %.1f KB)", filename, file_content_type, size / 1024)
 
+        if _executor is None:
+            raise HTTPException(status_code=500, detail="Executor not initialized")
+
         try:
             loop = asyncio.get_running_loop()
-            if _executor is None:
-                raise HTTPException(status_code=500, detail="Executor not initialized")
-
             t0 = time.perf_counter()
- 
-            docs = await loop.run_in_executor(
-                _executor, _extract, tmp_path, filename, file_content_type
+
+            docs = await asyncio.wait_for(
+                loop.run_in_executor(_executor, _extract, tmp_path, filename, file_content_type),
+                timeout=EXTRACT_TIMEOUT,
             )
 
             elapsed = time.perf_counter() - t0
             log.info(
                 "%s SUCCEED: Processed '%s' (%.1f KB) in %.2fs — %d doc(s)",
                 datetime.now(), filename, size / 1024, elapsed, len(docs),
+            )
+
+        except UnsupportedFileError as e:
+            log.warning("%s REJECTED: '%s': %s", datetime.now(), filename, e)
+            raise HTTPException(status_code=415, detail=f"{e}: '{filename}'")
+
+        except EncryptedFileError as e:
+            log.warning("%s REJECTED: '%s': %s", datetime.now(), filename, e)
+            raise HTTPException(status_code=422, detail=f"{e}: '{filename}'")
+
+        except asyncio.TimeoutError:
+            # The stuck thread cannot be killed. Swap in a fresh pool so it does
+            # not keep occupying a worker slot; the old pool's threads finish
+            # (or stay hung) in the background without blocking new requests.
+            log.error(
+                "%s TIMEOUT: Extraction of '%s' exceeded %.0fs; replacing worker pool",
+                datetime.now(), filename, EXTRACT_TIMEOUT,
+            )
+            _replace_executor()
+            raise HTTPException(
+                status_code=504,
+                detail=f"Extraction timed out after {EXTRACT_TIMEOUT:.0f}s for '{filename}'",
             )
 
         except Exception:
