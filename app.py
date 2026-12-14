@@ -32,6 +32,10 @@ from loaders import (
     MindManagerLoader,
     OutlookMessageLoader,
     PDFLoader,
+    PlainDocxLoader,
+    PptxLoader,
+    WithFallback,
+    XlsxLoader,
     EncryptedFileError,
     TextLoader,
     UnsupportedFileError,
@@ -152,7 +156,7 @@ def _get_loader(filename: str, file_content_type: str, file_path: str):
         return unstructured_loader(file_path, "xml")
 
     if file_ext in ("htm", "html"):
-        return HTMLLoader(file_path)
+        return WithFallback(HTMLLoader(file_path), lambda: unstructured_loader(file_path, "html"))
 
     if file_ext == "md":
         return TextLoader(file_path)
@@ -165,7 +169,14 @@ def _get_loader(filename: str, file_content_type: str, file_path: str):
         == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         or file_ext == "docx"
     ):
-        return DocxLoader(file_path)
+        return WithFallback(DocxLoader(file_path), lambda: PlainDocxLoader(file_path))
+
+    # By extension first: browsers also send "application/vnd.ms-excel" for .xlsx and .csv files
+    if file_ext in ("xlsx", "xlsm", "xltx"):
+        return WithFallback(XlsxLoader(file_path), lambda: unstructured_loader(file_path, "xlsx"))
+
+    if file_ext in ("pptx", "pptm", "potx", "ppsx"):
+        return WithFallback(PptxLoader(file_path), lambda: unstructured_loader(file_path, "pptx"))
 
     if file_content_type in (
         "application/vnd.ms-excel",

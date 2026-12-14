@@ -3,13 +3,19 @@
 An OpenWebUI-compatible **External Content Extraction Engine** that runs all of
 LangChain's document loaders as a standalone microservice.
 
-Supported formats: PDF, DOCX, XLSX, XLS, PPTX, PPT, CSV, XML, HTML, Markdown, EPUB, ODT, RST, MSG, EML, MindManager (MMAP, MMAT, XMMAP — MindManager 6 through 26), and plain-text / source-code files.
+Supported formats: PDF, DOCX, XLSX, XLSM, XLTX, XLS, PPTX, PPTM, PPSX, POTX, PPT, CSV, XML, HTML, Markdown, EPUB, ODT, RST, MSG, EML, MindManager (MMAP, MMAT, XMMAP — MindManager 6 through 26), and plain-text / source-code files.
+
+PPTX and XLSX files (and their variants, not the old PPT / XLS) are returned as Markdown: one `## Slide N: title` or `## Sheet: name` section each, with tables, chart data and speaker notes. The header row of long tables is repeated every 40 rows, so that each chunk keeps its column names.
+
+PDF text is read with PDFium (`pypdfium2`); `pypdf` is the fallback and supplies metadata and images.
+
+DOCX and HTML files are converted to Markdown with Pandoc (`pandoc_markdown.lua` keeps the tables compact). In merged table cells the value is repeated in every row. CSV files may use `,`, `;`, tab or `|` as separator.
 
 ---
 
 ## Build & push
 ```bash
-docker buildx build --platform linux/amd64 -t hatchet8513/openwebui-loaders:2.0.0 --push .
+docker buildx build --platform linux/amd64 -t hatchet8513/openwebui-loaders:2.1.0 --push .
 ```
 
 ---
@@ -45,6 +51,8 @@ oc rollout status deployment/openwebui-loaders
 | `PDF_EXTRACT_IMAGES` | `false` | Enable image OCR (requires `rapidocr-onnxruntime`) |
 | `PORT` | `5001` | Listening port |
 | `WORKERS` | `4` | Uvicorn worker count |
+| `PANDOC_MEMORY_MB` | `192` | Memory limit for Pandoc (DOCX, HTML); a 300-page Word file needs about 130 MB |
+| `PANDOC_TIMEOUT` | `60` | Seconds Pandoc may take; over either limit a DOCX is returned as plain text, HTML goes to `unstructured` |
 | `EXTRACT_TIMEOUT` | `300` | Seconds one extraction may take before the request fails with 504 |
 
 ---
@@ -79,7 +87,7 @@ Errors return `{"detail": "..."}`, which OpenWebUI shows to the user:
 ## Local testing
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt   # Pandoc itself must be installed too: https://pandoc.org
 uvicorn app:app --reload --port 5001
 
 # multipart (local test)
@@ -91,6 +99,22 @@ curl -X PUT http://localhost:5001/process \
      -H "X-Filename: sample.pdf" \
      -H "Content-Type: application/pdf" \
      --data-binary @sample.pdf | python -m json.tool
+```
+
+---
+
+## Benchmark
+
+Compares loader versions with each other (quality, latency, memory, tokens).
+`DATA_DIR` holds `odl/` (clone of opendataloader-bench), `docling/` (clone of docling, for `tests/data`) and
+`snb/` (SNB PDFs, and data.snb.ch cubes as `.xlsx` and `.csv` under the same name).
+
+```bash
+pip install psutil apted rapidfuzz tiktoken   # plus pdftotext (Xpdf) on the PATH
+python benchmark/build_office.py DATA_DIR
+python benchmark/run.py /path/to/openwebui-loaders DATA_DIR new   # run twice: the best time counts
+python benchmark/run.py /path/to/old-version DATA_DIR old
+python benchmark/score.py DATA_DIR old new
 ```
 
 ---

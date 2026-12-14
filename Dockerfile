@@ -12,7 +12,7 @@ FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="openwebui-loaders" \
     org.opencontainers.image.description="OpenWebUI external document loaders" \
-    org.opencontainers.image.version="2.0.0"
+    org.opencontainers.image.version="2.1.0"
 
 # Runtime system libraries required by loaders:
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,6 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && dpkg -i pandoc-3.14-1-amd64.deb \
     && rm pandoc-3.14-1-amd64.deb \
     && rm -rf /var/lib/apt/lists/*
+
+# A random OpenShift UID has no home directory; without this LibreOffice does not start (.ppt, .doc)
+RUN sed -i 's#^UserInstallation=.*#UserInstallation=file:///tmp/libreoffice#' /usr/lib/libreoffice/program/bootstraprc \
+    && grep -q '^UserInstallation=file:///tmp/libreoffice' /usr/lib/libreoffice/program/bootstraprc
 
 ENV HOME=/tmp \
     PATH="/usr/lib/libreoffice/program:${PATH}"
@@ -44,7 +48,7 @@ WORKDIR ${APP_HOME}
 COPY --from=builder /install /usr/local
 
 # Copy application source
-COPY app.py loaders.py ./
+COPY app.py loaders.py pandoc_markdown.lua ./
 
 # Writable temp dir — root-group accessible for OpenShift arbitrary UIDs
 RUN mkdir -p /tmp/doc-work && \
