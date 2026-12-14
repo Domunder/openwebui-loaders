@@ -57,7 +57,7 @@ The container always runs one Uvicorn process on port 5001. To convert more file
 
 ### Resources
 
-`openshift/deployment.yaml` runs 2 pods, each with a limit of 1 GiB memory and 0.5 CPU. Do not go below 1 GiB: a single Excel file took about 490 MB in the benchmark. More CPU makes conversion faster, more threads do not.
+`openshift/deployment.yaml` runs 2 pods, each with a limit of 1 GiB memory and 0.5 CPU. In a load test with these settings the container peaked at 390 MB; with 512 MiB and 4 threads it reached the limit. More CPU makes conversion faster, more threads do not.
 
 ---
 

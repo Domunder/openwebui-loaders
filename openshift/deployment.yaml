@@ -75,7 +75,7 @@ spec:
               memory: "512Mi"
             limits:
               cpu: "500m"
-              memory: "1Gi"         # one Excel file can take about 500 MB
+              memory: "1Gi"         # load test peaked at 390 MB; 512Mi was reached with 4 threads
 
           # ----------------------------------------------------------------
           # Probes
