@@ -23,8 +23,7 @@ docker buildx build --platform linux/amd64 -t hatchet8513/openwebui-loaders:2.1.
 ## Deploy to OpenShift
 ```bash
 oc project <your-namespace>
-oc new-app your-registry.example.com/openwebui-loaders:1.0.0
-oc expose svc/openwebui-loaders
+oc apply -f openshift/
 oc rollout status deployment/openwebui-loaders
 ```
 
@@ -38,22 +37,27 @@ oc rollout status deployment/openwebui-loaders
 |---|---|
 | Content Extraction Engine | `External` |
 | Extraction Engine URL | `http://openwebui-loaders.<namespace>.svc.cluster.local` |
-| Extraction Engine API Key | *(`secret`, or set if `API_KEY` is configured)* |
+| Extraction Engine API Key | *(`secret`, or your own `API_KEY`)* |
 
 ---
 
 ## Environment variables
 
-| Variable | Default | Description |
-|---|---|---|
-| `API_KEY` | `secret` | Bearer token for auth; leave empty to disable |
-| `PDF_LOADER_MODE` | `single` | `page` = one doc per page, `single` = whole file as one doc |
-| `PDF_EXTRACT_IMAGES` | `false` | Enable image OCR (requires `rapidocr-onnxruntime`) |
-| `PORT` | `5001` | Listening port |
-| `WORKERS` | `4` | Uvicorn worker count |
-| `PANDOC_MEMORY_MB` | `192` | Memory limit for Pandoc (DOCX, HTML); a 300-page Word file needs about 130 MB |
-| `PANDOC_TIMEOUT` | `60` | Seconds Pandoc may take; over either limit a DOCX is returned as plain text, HTML goes to `unstructured` |
-| `EXTRACT_TIMEOUT` | `300` | Seconds one extraction may take before the request fails with 504 |
+| Variable | Default | `openshift/deployment.yaml` | Description |
+|---|---|---|---|
+| `API_KEY` | `secret` | not set | Bearer token for auth; set it to an empty value to disable auth |
+| `THREAD_WORKERS` | `4` | `2` | Files converted at the same time per container; more files wait. PDF text and Pandoc still run one file at a time |
+| `EXTRACT_TIMEOUT` | `300` | `300` | Seconds one file may take, waiting time included, before the request fails with 504 |
+| `PANDOC_MEMORY_MB` | `192` | `192` | Memory limit for Pandoc (DOCX, HTML); a 300-page Word file needs about 130 MB |
+| `PANDOC_TIMEOUT` | `60` | `60` | Seconds Pandoc may take; over either limit a DOCX is returned as plain text, HTML goes to `unstructured` |
+| `PDF_LOADER_MODE` | `single` | `single` | `page` = one doc per page, `single` = whole file as one doc |
+| `PDF_EXTRACT_IMAGES` | `false` | `false` | Image OCR; needs `rapidocr-onnxruntime`, which is not in the image |
+
+The container always runs one Uvicorn process on port 5001. To convert more files in parallel, add pods (`replicas`) instead of processes.
+
+### Resources
+
+`openshift/deployment.yaml` runs 2 pods, each with a limit of 1 GiB memory and 0.5 CPU. Do not go below 1 GiB: a single Excel file took about 490 MB in the benchmark. More CPU makes conversion faster, more threads do not.
 
 ---
 

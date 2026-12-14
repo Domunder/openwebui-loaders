@@ -10,7 +10,7 @@ services:
       - "5001:5001"
     environment:
       API_KEY: "secret"
-      WORKERS: 4
+      THREAD_WORKERS: 4
       
 networks:
   shared-net:

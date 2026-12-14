@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: openwebui-loaders
     app.kubernetes.io/component: document-extraction
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app: openwebui-loaders
@@ -26,8 +26,8 @@ spec:
 
       containers:
         - name: openwebui-loaders
-          # Replace with your actual image registry path
-          image: your-registry.example.com/openwebui-loaders:1.0.0
+          # Without internet access: copy the image to your own registry and change the path
+          image: hatchet8513/openwebui-loaders:2.1.0
           imagePullPolicy: Always
 
           ports:
@@ -39,18 +39,25 @@ spec:
           # Tunable settings via environment variables
           # ----------------------------------------------------------------
           env:
-            - name: PYPDF_MODE
-              value: "single"           # "single" | "page"
-            - name: PAGES_DELIMITER
-              value: "\n"              # delimiter inserted between pages in single mode
-            - name: EXTRACT_IMAGES
-              value: "false"           # set "true" to enable image OCR (requires RapidOCR)
             - name: THREAD_WORKERS
-              value: "4"
-            - name: PORT
-              value: "5001"
-            # Optional API key — set via a Secret (see notes below)
+              value: "2"               # files converted at the same time per pod
+            - name: EXTRACT_TIMEOUT
+              value: "300"             # seconds per file, waiting time included
+            - name: PANDOC_MEMORY_MB
+              value: "192"             # memory limit for Pandoc (DOCX, HTML)
+            - name: PANDOC_TIMEOUT
+              value: "60"              # seconds Pandoc may take
+            - name: PDF_LOADER_MODE
+              value: "single"          # "single" | "page"
+            - name: PDF_EXTRACT_IMAGES
+              value: "false"           # "true" needs rapidocr-onnxruntime, which is not in the image
+            # Without API_KEY the key is "secret". To use your own:
+            #   oc create secret generic openwebui-loaders --from-literal=api-key=<key>
             # - name: API_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: openwebui-loaders
+            #       key: api-key
 
           # ----------------------------------------------------------------
           # Read-only filesystem: mount writable scratch space
@@ -65,10 +72,10 @@ spec:
           resources:
             requests:
               cpu: "100m"
-              memory: "256Mi"
+              memory: "512Mi"
             limits:
               cpu: "500m"
-              memory: "512Mi"
+              memory: "1Gi"         # one Excel file can take about 500 MB
 
           # ----------------------------------------------------------------
           # Probes
